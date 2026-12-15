@@ -44,10 +44,21 @@ export function WorkspaceLimits({
 }) {
   const router = useRouter()
   const [limit, setLimit] = React.useState(String(employeeLimit))
-  const [busy, setBusy] = React.useState<'seats' | 'grace' | 'verify' | null>(null)
+  const [domainDraft, setDomainDraft] = React.useState(domain ?? '')
+  const [editingDomain, setEditingDomain] = React.useState(false)
+  const [busy, setBusy] = React.useState<'seats' | 'grace' | 'verify' | 'domain' | null>(null)
+
+  React.useEffect(() => {
+    setDomainDraft(domain ?? '')
+  }, [domain])
+
+  const domainRe = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/
+  const normalized = domainDraft.trim().toLowerCase()
+  const domainChanged = normalized !== (domain ?? '').toLowerCase()
+  const domainShapeOk = normalized === '' || domainRe.test(normalized)
 
   async function send(
-    what: 'seats' | 'grace' | 'verify',
+    what: 'seats' | 'grace' | 'verify' | 'domain',
     body: Record<string, unknown>,
     done: string
   ) {
@@ -152,7 +163,57 @@ export function WorkspaceLimits({
                 tone="warning"
               />
             )}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setDomainDraft(domain ?? '')
+                setEditingDomain((v) => !v)
+              }}
+            >
+              {editingDomain ? 'Cancel' : domain ? 'Change' : 'Set'}
+            </Button>
           </div>
+
+          {editingDomain ? (
+            <div className="space-y-2 rounded-lg border border-line bg-page/40 p-3">
+              <Input
+                type="text"
+                value={domainDraft}
+                onChange={(event) => setDomainDraft(event.target.value)}
+                placeholder="example.com"
+                aria-label="Company domain"
+              />
+              {!domainShapeOk ? (
+                <p className="text-[13px] text-danger">
+                  Enter a domain like example.com, or leave it blank to clear it.
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  loading={busy === 'domain'}
+                  disabled={!domainChanged || !domainShapeOk || busy !== null}
+                  onClick={() =>
+                    send(
+                      'domain',
+                      { domain: normalized },
+                      normalized
+                        ? `Domain set to ${normalized}`
+                        : 'Domain cleared'
+                    ).then(() => setEditingDomain(false))
+                  }
+                >
+                  Save domain
+                </Button>
+              </div>
+              <p className="text-[13px] leading-relaxed text-ink-muted">
+                {domainVerified
+                  ? 'Already verified: the new domain stays verified on save. If another workspace has already proven the same one, this change is refused.'
+                  : 'Setting a domain resets the verification deadline. Use +days or Mark verified above once the org has proven it.'}
+              </p>
+            </div>
+          ) : null}
 
           {domainVerified ? (
             <p className="text-[13px] text-ink-muted">

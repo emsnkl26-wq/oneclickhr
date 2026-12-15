@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { requireEmployee } from '@/lib/auth/guards'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { TimesheetEditor } from './timesheet-editor'
 import { timesheetAttachments } from '@/lib/timesheet-attachments'
 import { brandColorOrDefault } from '@/lib/brand'
@@ -15,6 +16,7 @@ interface PlacementRow {
   id: string
   vendor_name: string | null
   client_name: string | null
+  project_id: string | null
   pay_rate: number | string | null
   pay_currency: string
   rate_unit: string
@@ -104,7 +106,7 @@ export default async function EmployeeTimesheetPage({
     supabase
       .from('my_assignments')
       .select(
-        'id, vendor_name, client_name, pay_rate, pay_currency, rate_unit, is_primary, overtime_eligible, overtime_pay_multiplier'
+        'id, vendor_name, client_name, project_id, pay_rate, pay_currency, rate_unit, is_primary, overtime_eligible, overtime_pay_multiplier'
       )
       .eq('status', 'active')
       .order('is_primary', { ascending: false }),
@@ -126,20 +128,58 @@ export default async function EmployeeTimesheetPage({
     throw new Error('The hours on this timesheet could not be loaded. Please try again.')
   }
 
-  const projects = (
+  const assignmentProjects = (
     (assignments ?? []) as unknown as Array<{
       project: { id: string; code: string; name: string; client_name: string | null; status: string } | null
     }>
   )
     .map((row) => row.project)
-    .filter(Boolean)
+    .filter(Boolean) as Array<{ id: string; code: string; name: string; client_name: string | null; status: string }>
+
+  // An employee is often placed with a client whose `project_id` is set on the
+  // placement itself, even when they were never added to `project_assignments`
+  // for that project. Without this pull, the week-grid showed "No project
+  // available" to a person whose placement already names one.
+  const placementProjectIds = Array.from(
+    new Set(
+      ((placements ?? []) as unknown as PlacementRow[])
+        .map((row) => row.project_id)
+        .filter((id): id is string => Boolean(id))
+    )
+  )
+
+  const missingProjectIds = placementProjectIds.filter(
+    (pid) => !assignmentProjects.some((p) => p.id === pid)
+  )
+
+  let extraProjects: Array<{
+    id: string
+    code: string
+    name: string
+    client_name: string | null
+    status: string
+  }> = []
+  if (missingProjectIds.length) {
+    // Scoped by tenant explicitly, because the admin client bypasses RLS: the
+    // placement that named this project id is this employee's own, but the
+    // project row itself is only reachable via the org-or-member policy.
+    const admin = createAdminClient()
+    const { data: extras } = await admin
+      .from('projects')
+      .select('id, code, name, client_name, status')
+      .eq('tenant_id', ctx.tenantId)
+      .in('id', missingProjectIds)
+    extraProjects = (extras ?? []) as typeof extraProjects
+  }
+
+  const projects = [...assignmentProjects, ...extraProjects]
     // Only ACTIVE projects are offered — plus any a saved line already points
     // at. Without that second clause, reopening an old week whose project has
     // since been closed would silently blank that line's project.
     .filter(
       (project) =>
-        project!.status === 'active' ||
-        (entries ?? []).some((entry) => entry.project_id === project!.id)
+        project.status === 'active' ||
+        (entries ?? []).some((entry) => entry.project_id === project.id)
     ) as Array<{ id: string; code: string; name: string; client_name: string | null }>
 
   return (

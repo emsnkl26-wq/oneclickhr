@@ -176,10 +176,11 @@ function appendTimesheetSummaryPage(doc: JsPDF, rows: TimesheetSummaryRow[]): vo
 export async function downloadInvoicePdf(
   invoice: Invoice,
   orgName: string,
-  org?: InvoiceOrgBranding
+  org?: InvoiceOrgBranding,
+  signature?: LogoAsset | null
 ): Promise<void> {
   const logo = await loadOrgLogo(org?.logoUrl ?? null)
-  const doc = await buildInvoicePdf(invoice, orgName, org, logo)
+  const doc = await buildInvoicePdf(invoice, orgName, org, logo, signature)
 
   // A normal invoice is timesheet-backed by definition, so its PDF carries the
   // weeks it was built from — auto-attached, never a separate manual step.
@@ -189,6 +190,49 @@ export async function downloadInvoicePdf(
   }
 
   doc.save(`${invoice.invoice_number}.pdf`)
+}
+
+/**
+ * Stamp a signature image on the current page of `doc`, bottom-right above the
+ * footer. The classic / modern / VDart layouts all end with a "Thank you"
+ * block on the left and a muted "Powered by" line at the bottom; the
+ * signature sits to the right of the first and clear of the second. The whole
+ * block (signed on + image + signatory line) is at most ~80pt tall, which
+ * fits every layout's footer area without pushing content.
+ *
+ * Non-destructive to layout: if the signature is null, nothing is drawn, so
+ * the same call site is safe when nobody signed.
+ */
+function stampSignature(doc: JsPDF, signature: LogoAsset | null | undefined): void {
+  if (!signature) return
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const pageHeight = doc.internal.pageSize.getHeight()
+  const right = pageWidth - 44
+
+  // Target a 160pt wide / 48pt tall slot for the image; letter the box with
+  // the actual ratio so wide and tall signatures both fit without stretching.
+  const maxW = 160
+  const maxH = 48
+  const ratio = signature.width / signature.height
+  const w = ratio >= maxW / maxH ? maxW : maxH * ratio
+  const h = ratio >= maxW / maxH ? maxW / ratio : maxH
+
+  // The footer line ("Powered by") sits at pageHeight - 24. Keep everything
+  // well above it, including the "Signed on …" caption below the image.
+  const bottom = pageHeight - 60
+  const imgTop = bottom - h - 14
+  const imgX = right - w
+  const today = new Date().toLocaleDateString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+  })
+
+  doc.addImage(signature.dataUrl, signature.format, imgX, imgTop, w, h)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8)
+  doc.setTextColor(120, 120, 120)
+  doc.text(`Signed on ${today}`, right, bottom, { align: 'right' })
 }
 
 /**
@@ -204,14 +248,23 @@ export async function buildInvoicePdf(
   invoice: PrintableInvoice,
   orgName: string,
   org?: InvoiceOrgBranding,
-  logo: LogoAsset | null = null
+  logo: LogoAsset | null = null,
+  signature: LogoAsset | null | undefined = null
 ): Promise<JsPDF> {
   const { default: jsPDF } = await import('jspdf')
 
   const doc = new jsPDF({ unit: 'pt', format: 'letter' })
   await registerUnicodeFont(doc)
-  if (invoice.layout === 'vdart') return drawVdartInvoice(doc, invoice, orgName, org, logo)
-  if (invoice.layout === 'modern') return drawModernInvoice(doc, invoice, orgName, org, logo)
+  if (invoice.layout === 'vdart') {
+    const d = drawVdartInvoice(doc, invoice, orgName, org, logo)
+    stampSignature(d, signature)
+    return d
+  }
+  if (invoice.layout === 'modern') {
+    const d = drawModernInvoice(doc, invoice, orgName, org, logo)
+    stampSignature(d, signature)
+    return d
+  }
   const pageWidth = doc.internal.pageSize.getWidth()
   const pageHeight = doc.internal.pageSize.getHeight()
   const left = 44
@@ -434,6 +487,7 @@ export async function buildInvoicePdf(
   // Clickable — this is the only branding on an invoice that isn't the org's own.
   doc.textWithLink('Powered by OneclickHR', left, pageHeight - 24, { url: ONECLICKHR_URL })
 
+  stampSignature(doc, signature)
   return doc
 }
 

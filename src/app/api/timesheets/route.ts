@@ -95,11 +95,17 @@ async function handlePOST(request: NextRequest) {
     .select('id, vendor_id, client_id')
     .eq('status', 'active')
 
-  assignmentQuery = input.assignmentId
-    ? assignmentQuery.eq('id', input.assignmentId)
-    : assignmentQuery.eq('is_primary', true)
-
-  const { data: assignment } = await assignmentQuery.maybeSingle()
+  // Prefer the explicit choice; otherwise the primary; otherwise fall back to
+  // the only (or most recent) active placement. Without the fallback, an
+  // employee whose org forgot to mark a placement primary gets a blank
+  // vendor / client on every new week.
+  const { data: assignment } = input.assignmentId
+    ? await assignmentQuery.eq('id', input.assignmentId).maybeSingle()
+    : await assignmentQuery
+        .order('is_primary', { ascending: false })
+        .order('start_date', { ascending: false, nullsFirst: false })
+        .limit(1)
+        .maybeSingle()
 
   if (input.assignmentId && !assignment) {
     return jsonError('That placement is not one of yours.', 403)

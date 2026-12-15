@@ -151,7 +151,12 @@ export function TimesheetEditor({
    */
   const [triedSubmit, setTriedSubmit] = React.useState(false)
   const learningsMissing = triedSubmit && !weeklyLearnings.trim()
-  const [assignmentId, setAssignmentId] = React.useState(timesheet.assignmentId)
+  // When exactly one placement exists and the sheet has none set yet, pick it:
+  // a readonly dl otherwise shows "—" for vendor / client even though there is
+  // only one possible answer.
+  const [assignmentId, setAssignmentId] = React.useState(
+    timesheet.assignmentId || (placements.length === 1 ? placements[0].id : '')
+  )
   const placement = placements.find((p) => p.id === assignmentId) ?? null
   const [attachments, setAttachments] = React.useState<Attachment[]>(initial.attachments)
   const [error, setError] = React.useState<string | null>(null)

@@ -62,19 +62,46 @@ async function handlePATCH(request: NextRequest, { params }: Params) {
     changes.domain_verify_due_at = { from: tenant.domain_verify_due_at, to: dueAt }
   }
 
+  // Change (or clear) the workspace's claimed domain. Writes `domain` plus a
+  // fresh `domain_verified_at` when the workspace was already verified, so
+  // the new domain carries the proof forward and is not released into the
+  // reservation pool. Clearing the domain also clears the verification.
+  if (input.domain !== undefined) {
+    const nextDomain = input.domain === '' ? null : input.domain
+    if (nextDomain !== (tenant.domain ?? null)) {
+      patch.domain = nextDomain
+      if (nextDomain === null) {
+        patch.domain_verified_at = null
+        patch.domain_verification_method = null
+      } else if (tenant.domain_verified_at) {
+        // Keep this workspace verified on its new domain. The unique index
+        // below catches a collision with another already-verified org.
+        patch.domain_verified_at = new Date().toISOString()
+        patch.domain_verification_method = 'meta'
+      } else {
+        // Previously unverified: just update the claim and let the normal
+        // deadline keep applying (operator can push it with +N days).
+        patch.domain_verified_at = null
+        patch.domain_verification_method = null
+      }
+      changes.domain = { from: tenant.domain, to: nextDomain }
+    }
+  }
+
   if (input.domainVerified) {
-    if (!tenant.domain) {
+    const targetDomain = (patch.domain as string | null | undefined) ?? tenant.domain
+    if (!targetDomain) {
       return jsonError(
         'This workspace has not claimed a website yet, so there is nothing to mark verified.',
         400
       )
     }
-    if (!tenant.domain_verified_at) {
+    if (!tenant.domain_verified_at || patch.domain_verified_at === null) {
       patch.domain_verified_at = new Date().toISOString()
       // Recorded as a meta verification rather than a fourth method: it is the
       // same proof, accepted by a person instead of by the checker.
       patch.domain_verification_method = 'meta'
-      changes.domain_verified = tenant.domain
+      changes.domain_verified = targetDomain
     }
   }
 

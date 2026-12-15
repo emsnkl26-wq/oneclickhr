@@ -56,6 +56,7 @@ export function CompanyForm({ company }: { company: CompanyDetails }) {
     signatoryPhone: company.signatoryPhone ?? '',
     invoicePaymentDetails: company.invoicePaymentDetails ?? '',
     companyLinkedinUrl: company.companyLinkedinUrl ?? '',
+    autoEmailInvoices: Boolean(company.autoEmailInvoices),
   })
   const [error, setError] = React.useState<string | null>(null)
   const [fields, setFields] = React.useState<Record<string, string>>({})
@@ -349,6 +350,25 @@ export function CompanyForm({ company }: { company: CompanyDetails }) {
                 }
               />
             </FormField>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-line bg-card p-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 rounded border-line"
+                checked={values.autoEmailInvoices}
+                onChange={(e) =>
+                  setValues((v) => ({ ...v, autoEmailInvoices: e.target.checked }))
+                }
+              />
+              <span>
+                <span className="font-medium">Email invoices automatically</span>
+                <span className="mt-0.5 block text-xs text-ink-muted">
+                  When on, a new invoice is emailed to its Bill To contact (or the
+                  vendor as a fallback) the moment you create it. Each invoice form
+                  has a per-invoice override.
+                </span>
+              </span>
+            </label>
           </div>
 
           <Button type="submit" loading={submitting}>

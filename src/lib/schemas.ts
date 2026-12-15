@@ -1143,6 +1143,27 @@ export const tenantLimitsSchema = z.object({
    * domain somebody has already proven, and that is a deletion, not a toggle.
    */
   domainVerified: z.literal(true).optional(),
+  /**
+   * Set or change the workspace's claimed domain, superadmin-only. Lowercased
+   * and shape-checked here so the DB constraint cannot fire on a typo. An
+   * empty string clears the domain; a different string replaces it. When the
+   * workspace was already verified, the new domain is written as verified in
+   * the same update — unless it collides with another workspace's verified
+   * domain, which the unique index rejects and the handler reports.
+   */
+  domain: z
+    .string()
+    .trim()
+    .max(253)
+    .optional()
+    .transform((v) => (v ? v.toLowerCase() : v))
+    .refine(
+      (v) =>
+        v === undefined ||
+        v === '' ||
+        /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(v),
+      'Enter a valid domain, like example.com'
+    ),
   reason: optionalText(500),
 })
 
@@ -1532,6 +1553,12 @@ export const companyDetailsSchema = z.object({
   signatoryTitle: optionalText(120),
   signatoryPhone: optionalText(40),
   invoicePaymentDetails: optionalText(1000),
+  /**
+   * When true, a newly created invoice is emailed to its Bill To contact (or
+   * the vendor as a fallback) unless the invoice form overrides it off. Off
+   * by default — see 067.
+   */
+  autoEmailInvoices: z.boolean().optional(),
   /** 056: shown on every job this workspace posts that does not name its own. */
   companyLinkedinUrl: z
     .string()

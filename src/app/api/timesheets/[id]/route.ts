@@ -87,14 +87,27 @@ async function handlePATCH(request: NextRequest, { params }: Params) {
     new Set(entries.map((entry) => entry.projectId).filter(Boolean) as string[])
   )
   if (projectIds.length) {
-    const { data: allowed } = await supabase
-      .from('project_assignments')
-      .select('project_id')
-      .eq('employee_id', ctx.userId)
-      .in('project_id', projectIds)
+    // A project is "the employee's" if they are on it directly OR the project
+    // is already named by one of their active placements — placements with a
+    // project id implicitly staff them on that project for timesheet hours.
+    const [{ data: viaAssignments }, { data: viaPlacements }] = await Promise.all([
+      supabase
+        .from('project_assignments')
+        .select('project_id')
+        .eq('employee_id', ctx.userId)
+        .in('project_id', projectIds),
+      supabase
+        .from('my_assignments')
+        .select('project_id')
+        .eq('status', 'active')
+        .in('project_id', projectIds),
+    ])
 
-    const allowedIds = new Set((allowed ?? []).map((row) => row.project_id))
-    if (allowedIds.size !== projectIds.length) {
+    const allowedIds = new Set<string>([
+      ...(viaAssignments ?? []).map((row) => row.project_id as string),
+      ...(viaPlacements ?? []).map((row) => row.project_id as string),
+    ])
+    if (projectIds.some((id) => !allowedIds.has(id))) {
       return jsonError('You are not assigned to one of those projects.', 403)
     }
   }

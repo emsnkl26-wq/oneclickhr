@@ -37,6 +37,13 @@ export const invoiceWriteSchema = invoiceSchema
     exchangeRate: z
       .preprocess(blankToNull, z.coerce.number().positive('The rate must be above 0').nullable())
       .optional(),
+    /**
+     * Per-invoice override for the workspace's "email invoices automatically"
+     * setting (067). When absent, the workspace default decides. true forces
+     * a send even when the workspace is off; false suppresses the auto-send
+     * for this one invoice.
+     */
+    autoEmail: z.boolean().optional(),
   })
   .refine((v) => v.payoutAmount == null || !!v.payoutCurrency, {
     message: 'Choose the currency the payout is made in',

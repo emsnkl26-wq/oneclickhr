@@ -298,7 +298,7 @@ async function Workspace({
       supabase
         .from('tenants')
         .select(
-          'org_code, address_line1, address_line2, city, state_province, postal_code, country, company_email, company_phone, invoice_payment_details'
+          'org_code, address_line1, address_line2, city, state_province, postal_code, country, company_email, company_phone, invoice_payment_details, auto_email_invoices'
         )
         .eq('id', ctx.tenantId)
         .maybeSingle(),
@@ -331,6 +331,7 @@ async function Workspace({
         country: company?.country,
       })}
       orgPaymentDetails={company?.invoice_payment_details ?? null}
+      autoEmailDefault={Boolean(company?.auto_email_invoices)}
       orgEmail={company?.company_email ?? null}
       orgPhone={company?.company_phone ?? null}
       timezone={ctx.tenant.timezone}

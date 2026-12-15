@@ -924,6 +924,8 @@ export interface CompanyDetails {
   /** 056: the company's LinkedIn page, defaulted onto its job postings. */
   companyLinkedinUrl?: string | null
   signatoryPhone: string | null
+  /** 067: email newly created invoices to the Bill To contact. Off by default. */
+  autoEmailInvoices?: boolean
 }
 
 // ---------------------------------------------------------------------------

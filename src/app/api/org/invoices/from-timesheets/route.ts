@@ -4,6 +4,7 @@ import { apiRequireOrg } from '@/lib/auth/guards'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import { invoiceFromTimesheetsSchema } from '@/lib/schemas'
 import { billToAddressText, computeTotals, normalizeItems, suggestInvoiceNumber } from '@/lib/invoice'
+import { sendInvoiceEmail } from '@/lib/invoice-email'
 import { serviceLines, splitHours, type BillableWeek } from '@/lib/billing'
 import { addDays } from '@/lib/time'
 import { audit } from '@/lib/audit'
@@ -257,7 +258,7 @@ async function handlePOST(request: NextRequest) {
           .limit(200),
     supabase
       .from('tenants')
-      .select('org_code, invoice_payment_details')
+      .select('org_code, invoice_payment_details, auto_email_invoices')
       .eq('id', ctx.tenantId)
       .maybeSingle(),
   ])
@@ -376,6 +377,39 @@ async function handlePOST(request: NextRequest) {
     },
     request,
   })
+
+  // 067: auto-email the vendor when the workspace is opted in. Non-fatal,
+  // same as on the manual create path — the invoice is already saved.
+  if (tenant?.auto_email_invoices) {
+    const to = (vendor.email ?? '').trim()
+    if (to) {
+      try {
+        const result = await sendInvoiceEmail({
+          to,
+          orgName: ctx.tenant.name,
+          brandColor: ctx.tenant.primaryColor,
+          invoiceNumber: invoice.invoice_number,
+          issueDate,
+          dueDate,
+          currency,
+          billTo: { name: vendor.name, address: billToAddress || null },
+          items: normalizeItems(items),
+          subtotal: totals.subtotal,
+          taxPercent: input.taxPercent,
+          total: totals.total,
+          amountPaid: 0,
+          balanceDue: totals.balanceDue,
+          paymentDetails: tenant?.invoice_payment_details ?? null,
+          notes: input.notes ?? null,
+        })
+        if (!result.ok) {
+          console.error('[invoices/from-timesheets] auto-email failed', result.error)
+        }
+      } catch (err) {
+        console.error('[invoices/from-timesheets] auto-email threw', err)
+      }
+    }
+  }
 
   return jsonOk({ id: invoice.id, invoiceNumber: invoice.invoice_number, total: totals.total }, 201)
 }

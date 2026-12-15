@@ -1,11 +1,16 @@
 import { NextRequest } from 'next/server'
+import { z } from 'zod'
 import { withErrorHandler, parseBody, jsonOk, jsonError, friendlyDbError } from '@/lib/api'
 import { apiRequireOrg } from '@/lib/auth/guards'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import { todayIn } from '@/lib/time'
 import { invoiceWriteSchema, resolvePaidAt, payoutColumns } from './status-fields'
 import { computeTotals, normalizeItems, normalizeDeductions } from '@/lib/invoice'
+import { sendInvoiceEmail } from '@/lib/invoice-email'
 import { audit } from '@/lib/audit'
+
+type InvoiceInput = z.infer<typeof invoiceWriteSchema>
+type ServerClient = Awaited<ReturnType<typeof createSupabaseServerClient>>
 
 export const dynamic = 'force-dynamic'
 
@@ -81,7 +86,95 @@ async function handlePOST(request: NextRequest) {
     request,
   })
 
+  await maybeAutoEmailInvoice(supabase, ctx, input, {
+    id: data.id,
+    invoiceNumber: data.invoice_number,
+    subtotal: totals.subtotal,
+    total: totals.total,
+    amountPaid,
+    balanceDue: totals.balanceDue,
+  })
+
   return jsonOk({ id: data.id }, 201)
+}
+
+/**
+ * Fire off the auto-email if the workspace and this invoice agree one is
+ * wanted. Deliberately after the audit log and outside the insert path: the
+ * invoice already exists, so an email failure cannot roll it back. The
+ * recipient is chosen in this order: the per-invoice `billTo.email`, then the
+ * vendor's primary email if the invoice names one.
+ */
+async function maybeAutoEmailInvoice(
+  supabase: ServerClient,
+  ctx: { tenantId: string; tenant: { name: string; primaryColor: string | null } },
+  input: InvoiceInput,
+  snapshot: {
+    id: string
+    invoiceNumber: string
+    subtotal: number
+    total: number
+    amountPaid: number
+    balanceDue: number
+  }
+) {
+  try {
+    const { data: tenant } = await supabase
+      .from('tenants')
+      .select('auto_email_invoices, invoice_payment_details')
+      .eq('id', ctx.tenantId)
+      .maybeSingle()
+
+    const workspaceWants = Boolean(tenant?.auto_email_invoices)
+    const override = input.autoEmail
+    const send = override === true ? true : override === false ? false : workspaceWants
+    if (!send) return
+
+    let recipient = (input.billTo.email ?? '').trim()
+    if (!recipient && input.vendorId) {
+      const { data: vendor } = await supabase
+        .from('vendors')
+        .select('email')
+        .eq('id', input.vendorId)
+        .eq('tenant_id', ctx.tenantId)
+        .maybeSingle()
+      recipient = (vendor?.email ?? '').trim()
+    }
+    if (!recipient) {
+      console.warn('[invoice.auto_email] no recipient — skipped', {
+        invoiceId: snapshot.id,
+      })
+      return
+    }
+
+    const result = await sendInvoiceEmail({
+      to: recipient,
+      orgName: ctx.tenant.name,
+      brandColor: ctx.tenant.primaryColor,
+      invoiceNumber: snapshot.invoiceNumber,
+      issueDate: input.issueDate,
+      dueDate: input.dueDate ?? null,
+      currency: input.currency,
+      billTo: { name: input.billTo.name, address: input.billTo.address ?? null },
+      items: normalizeItems(input.items),
+      deductions: normalizeDeductions(input.deductions),
+      subtotal: snapshot.subtotal,
+      taxPercent: input.taxPercent,
+      total: snapshot.total,
+      amountPaid: snapshot.amountPaid,
+      balanceDue: snapshot.balanceDue,
+      paymentDetails: input.paymentDetails ?? tenant?.invoice_payment_details ?? null,
+      notes: input.notes ?? null,
+    })
+    if (!result.ok) {
+      console.error('[invoice.auto_email] send failed', {
+        invoiceId: snapshot.id,
+        error: result.error,
+      })
+    }
+  } catch (err) {
+    console.error('[invoice.auto_email] threw', err)
+  }
 }
 
 export const POST = withErrorHandler(handlePOST)

@@ -20,6 +20,8 @@ import { INVOICE_UNIT_OPTIONS, computeTotals, lineAmount, businessHoursBetween }
 import { InvoicePreview, type PreviewOrg } from '@/components/invoice/invoice-preview'
 import { formatMoney } from '@/lib/utils'
 import { downloadInvoicePdf } from '@/lib/invoice-pdf'
+import { SignaturePad } from '@/app/org/letters/new/signature-pad'
+import type { LogoAsset } from '@/lib/document-pdf'
 import {
   INVOICE_STATUSES, INVOICE_STATUS_LABELS, InvoiceStatusChip,
 } from '@/components/invoice/invoice-status'
@@ -88,7 +90,7 @@ const PAYABLE: InvoiceStatus[] = ['draft', 'sent', 'partially_paid', 'overdue']
 /** `invoices` is one page; the search and status filter live in the URL. */
 export function InvoiceWorkspace({
   invoices, total, page, perPage, filtered, suggestedNumber, orgName, orgLogoUrl, orgPrimaryColor,
-  orgAddressLines, orgEmail, orgPhone, orgPaymentDetails,
+  orgAddressLines, orgEmail, orgPhone, orgPaymentDetails, autoEmailDefault,
   timezone, today, prefill,
 }: {
   invoices: Invoice[]
@@ -105,6 +107,8 @@ export function InvoiceWorkspace({
   orgPhone: string | null
   /** The workspace's default bank block, which a new invoice starts from. */
   orgPaymentDetails: string | null
+  /** 067: the workspace's "email invoices automatically" setting. */
+  autoEmailDefault: boolean
   timezone: string
   /** The tenant's today, so the chip and the server agree on what is overdue. */
   today: string
@@ -132,6 +136,7 @@ export function InvoiceWorkspace({
   }
   const [deleting, setDeleting] = React.useState<Invoice | null>(null)
   const [marking, setMarking] = React.useState<{ invoice: Invoice; quick: boolean } | null>(null)
+  const [printing, setPrinting] = React.useState<Invoice | null>(null)
   const [busy, setBusy] = React.useState(false)
 
   async function onDelete() {
@@ -258,14 +263,7 @@ export function InvoiceWorkspace({
             variant="ghost"
             aria-label={`Print ${row.invoice_number}`}
             title="Download PDF"
-            onClick={() =>
-              downloadInvoicePdf(row, orgName, {
-                logoUrl: orgLogoUrl,
-                primaryColor: orgPrimaryColor,
-                addressLines: orgAddressLines,
-                paymentDetails: orgPaymentDetails,
-              })
-            }
+            onClick={() => setPrinting(row)}
           >
             <Printer />
           </Button>
@@ -343,6 +341,7 @@ export function InvoiceWorkspace({
         prefill={editing ? null : activePrefill}
         suggestedNumber={suggestedNumber}
         defaultPaymentDetails={orgPaymentDetails ?? ''}
+        autoEmailDefault={autoEmailDefault}
         today={today}
         org={{
           name: orgName,
@@ -376,6 +375,18 @@ export function InvoiceWorkspace({
         }}
       />
 
+      <SignAndPrintDialog
+        invoice={printing}
+        orgName={orgName}
+        org={{
+          logoUrl: orgLogoUrl,
+          primaryColor: orgPrimaryColor,
+          addressLines: orgAddressLines,
+          paymentDetails: orgPaymentDetails,
+        }}
+        onClose={() => setPrinting(null)}
+      />
+
       <Dialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)}>
         <DialogContent size="sm">
           <DialogHeader>
@@ -401,7 +412,7 @@ export function InvoiceWorkspace({
 }
 
 function InvoiceDialog({
-  open, invoice, prefill, suggestedNumber, defaultPaymentDetails, org, today, onClose, onSaved,
+  open, invoice, prefill, suggestedNumber, defaultPaymentDetails, autoEmailDefault, org, today, onClose, onSaved,
 }: {
   open: boolean
   invoice: Invoice | null
@@ -409,6 +420,8 @@ function InvoiceDialog({
   org: PreviewOrg
   suggestedNumber: string
   defaultPaymentDetails: string
+  /** 067: the workspace's "email invoices automatically" setting. */
+  autoEmailDefault: boolean
   today: string
   onClose: () => void
   onSaved: () => void
@@ -443,6 +456,11 @@ function InvoiceDialog({
   const [error, setError] = React.useState<string | null>(null)
   const [fields, setFields] = React.useState<Record<string, string>>({})
   const [submitting, setSubmitting] = React.useState(false)
+  // 067: per-invoice override for "email automatically on save". Starts from the
+  // workspace default; only sent when the user edits it, so an invoice they
+  // never touched follows the workspace setting even if it changes later.
+  const [autoEmail, setAutoEmail] = React.useState(autoEmailDefault)
+  const [autoEmailTouched, setAutoEmailTouched] = React.useState(false)
 
   // Reset the form whenever the dialog opens, for create or for a given invoice.
   React.useEffect(() => {
@@ -450,6 +468,8 @@ function InvoiceDialog({
     setError(null)
     setFields({})
     setPayRate(null)
+    setAutoEmail(autoEmailDefault)
+    setAutoEmailTouched(false)
     if (invoice) {
       setEmployeeId(invoice.employee_id ?? null)
       setVendorId(invoice.vendor_id ?? null)
@@ -532,7 +552,7 @@ function InvoiceDialog({
       setPaidAt('')
       setNotes('')
     }
-  }, [open, invoice, prefill, suggestedNumber, defaultPaymentDetails])
+  }, [open, invoice, prefill, suggestedNumber, defaultPaymentDetails, autoEmailDefault])
 
   // Same helper the server uses, so the preview can never disagree with what
   // gets stored.
@@ -622,6 +642,10 @@ function InvoiceDialog({
       payoutAmount: payout,
       payoutCurrency: payout == null ? null : payoutCurrency,
       exchangeRate: crossCurrency && rate > 0 ? rate : null,
+      // Only sent when the user interacted with the checkbox AND this is a
+      // new invoice. Omitted otherwise, which lets the server use the
+      // workspace default. The field is ignored on PATCH anyway (067).
+      ...(invoice || !autoEmailTouched ? {} : { autoEmail }),
     }
 
     try {
@@ -1155,6 +1179,20 @@ function InvoiceDialog({
           </DialogBody>
 
           <DialogFooter>
+            {invoice ? null : (
+              <label className="mr-auto flex cursor-pointer items-center gap-2 text-sm text-ink-muted">
+                <input
+                  type="checkbox"
+                  className="size-4 rounded border-line"
+                  checked={autoEmail}
+                  onChange={(e) => {
+                    setAutoEmail(e.target.checked)
+                    setAutoEmailTouched(true)
+                  }}
+                />
+                Email this invoice to the Bill To contact
+              </label>
+            )}
             <Button type="button" variant="secondary" onClick={onClose} disabled={submitting}>
               Cancel
             </Button>
@@ -1299,6 +1337,73 @@ function StatusDialog({
             </Button>
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
+ * Sign the invoice (optional) and download its PDF.
+ *
+ * The signature is captured in the browser and handed straight to the PDF
+ * writer — it is not stored anywhere on the server, same as letters. Nobody
+ * is forced to sign: "Download without signing" is one click and produces
+ * the plain invoice.
+ */
+function SignAndPrintDialog({
+  invoice, orgName, org, onClose,
+}: {
+  invoice: Invoice | null
+  orgName: string
+  org: {
+    logoUrl: string | null
+    primaryColor: string | null
+    addressLines: string[]
+    paymentDetails: string | null
+  }
+  onClose: () => void
+}) {
+  const [signature, setSignature] = React.useState<LogoAsset | null>(null)
+  const [busy, setBusy] = React.useState(false)
+
+  React.useEffect(() => {
+    if (invoice) setSignature(null)
+  }, [invoice])
+
+  async function download(withSignature: boolean) {
+    if (!invoice) return
+    setBusy(true)
+    try {
+      await downloadInvoicePdf(invoice, orgName, org, withSignature ? signature : null)
+      onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'That PDF could not be prepared')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={!!invoice} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>Download {invoice?.invoice_number}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="space-y-3 pb-4">
+          <p className="text-sm text-ink-muted">
+            Optional: sign the invoice before downloading. The signature is embedded
+            in the PDF and is not stored on the server.
+          </p>
+          <SignaturePad value={signature} onChange={setSignature} defaultName={orgName} />
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => download(false)}>
+            Download without signing
+          </Button>
+          <Button type="button" loading={busy} disabled={!signature} onClick={() => download(true)}>
+            Sign and download
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

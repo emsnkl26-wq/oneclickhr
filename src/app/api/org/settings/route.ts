@@ -54,6 +54,7 @@ const COMPANY_COLUMNS = {
   signatoryPhone: 'signatory_phone',
   invoicePaymentDetails: 'invoice_payment_details',
   companyLinkedinUrl: 'company_linkedin_url',
+  autoEmailInvoices: 'auto_email_invoices',
 } as const
 
 /** Update workspace settings: name, branding, timezone, shift start, letterhead. */

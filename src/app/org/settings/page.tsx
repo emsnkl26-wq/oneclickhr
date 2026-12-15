@@ -19,7 +19,7 @@ export default async function SettingsPage() {
     supabase.from('departments').select('id, name').order('name'),
     supabase
       .from('tenants')
-      .select('org_code, default_currency, address_line1, address_line2, city, state_province, postal_code, country, registration_number, company_email, company_phone, website, signatory_name, signatory_title, signatory_phone, invoice_payment_details, overtime_weekly_threshold, company_linkedin_url, two_factor_window_hours')
+      .select('org_code, default_currency, address_line1, address_line2, city, state_province, postal_code, country, registration_number, company_email, company_phone, website, signatory_name, signatory_title, signatory_phone, invoice_payment_details, auto_email_invoices, overtime_weekly_threshold, company_linkedin_url, two_factor_window_hours')
       .eq('id', ctx.tenantId)
       .single(),
     getStorageUsage(ctx.tenantId),
@@ -58,6 +58,7 @@ export default async function SettingsPage() {
     signatoryPhone: tenant?.signatory_phone ?? null,
     invoicePaymentDetails: tenant?.invoice_payment_details ?? null,
     companyLinkedinUrl: tenant?.company_linkedin_url ?? null,
+    autoEmailInvoices: Boolean(tenant?.auto_email_invoices),
   }
 
   return (
